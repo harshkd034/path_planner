@@ -1,3 +1,5 @@
+#replace curvature only cost with a time based cost
+
 import json
 import math
 import os
@@ -100,8 +102,12 @@ FRENET_HORIZON = 10.0
 FRENET_STEP = 2.5
 FRENET_K = 21
 FRENET_LAPS = 4
-W_CURV = 60.0
-W_CENTRE = 0.3
+
+FRENET_LAPS_MAX=8
+FRENET_SEAM_TOL=0.02
+
+W_TIME=1.0
+
 FRENET_SMOOTH = 3
 
 LOCATE_BACK = 2.5
@@ -414,15 +420,18 @@ def frenet_line(L, R, d_hard, d_soft, W=PLAN_W, horizon=FRENET_HORIZON, step=FRE
         hard = (dist < d_hard).any(axis=1)
         pen = np.where(dist < d_soft, ((d_soft - dist) / max(d_soft - d_hard, 1e-6)) ** 2, 0.0)
 
+        # curvature per segment, per candidate -> speed each segment could sustain -> traversal time
         dp = np.diff(pos, axis=1)
         sl = np.maximum(np.hypot(dp[..., 0], dp[..., 1]), 1e-6)
         th = np.arctan2(dp[..., 1], dp[..., 0])
         dth = (np.diff(th, axis=1) + np.pi) % (2 * np.pi) - np.pi
         savg = 0.5 * (sl[:, 1:] + sl[:, :-1])
-        curv = np.sum(dth ** 2 / savg, axis=1)
+        kappa_seg = np.abs(dth) / savg
 
-        centre = np.mean((dd / (0.5 * width[gi])[None, :]) ** 2, axis=1)
-        cost = W_CURV * curv + W_CENTRE * centre + W * pen.mean(axis=1)
+        v_local = np.minimum(V_TOP, np.sqrt(A_LAT / np.maximum(kappa_seg, 1e-6)))
+        time_cost = np.sum(savg / np.maximum(v_local, 0.5), axis=1)
+
+        cost = W_TIME * time_cost + W * pen.mean(axis=1)
 
         if hard.all():
             best = int(np.argmax(dist.min(axis=1)))
@@ -759,6 +768,7 @@ class ThreePointTurn:
                 self._enter("BRAKE", pose, "FWD")
         return "RUNNING"
 
+
 def run_summary(racing, mpc, stats):
     """Everything worth filing with a run, as ordered sections."""
     algo = {
@@ -776,7 +786,7 @@ def run_summary(racing, mpc, stats):
         "Frenet": {
             "horizon [m]": FRENET_HORIZON, "step [m]": FRENET_STEP,
             "candidates K": FRENET_K, "laps": FRENET_LAPS,
-            "W_CURV": W_CURV, "W_CENTRE": W_CENTRE, "W_pen": PLAN_W,
+            "W_TIME": W_TIME, "W_pen": PLAN_W, "smooth passes": FRENET_SMOOTH,
             "d_hard / d_soft [m]": f"{d_hard} / {d_soft}",
             "gate spacing [m]": GATE_SPACING,
         },
@@ -822,6 +832,7 @@ def summary_text(summary, width=46):
             lines.append(f"  {k}: {v}"[:width + 14])
         lines.append("")
     return "\n".join(lines)
+
 
 def plot_paths(gates, racing, trail, mpc=None, stats=None):
     stats = {} if stats is None else stats
@@ -882,7 +893,7 @@ def plot_paths(gates, racing, trail, mpc=None, stats=None):
     print(f"saved plot to {png} and summary to {js}")
     plt.show()
 
- 
+
 def plot_mpc(mpc, filename="mpc_log.png"):
     if mpc is None or not mpc.log:
         return
@@ -933,7 +944,7 @@ def main():
     lap_t0 = time.time()
     last_print = 0.0
     trail = []
-    race_lap_times = []  # NEW
+    race_lap_times = []
 
     try:
         while state != "DONE":
@@ -990,9 +1001,9 @@ def main():
                     prev_idx = idx
                     if progress >= (laps_done + 1) * racing.n:
                         laps_done += 1
-                        lap_s = time.time() - lap_t0                      # CHANGED
-                        race_lap_times.append(lap_s)                      # NEW
-                        print(f"Racing lap {laps_done}: {lap_s:.1f} s")   # CHANGED
+                        lap_s = time.time() - lap_t0
+                        race_lap_times.append(lap_s)
+                        print(f"Racing lap {laps_done}: {lap_s:.1f} s")
                         lap_t0 = time.time()
                         if laps_done >= RACE_LAPS and state == "RACING":
                             print("Race laps finished, slowing down.")
@@ -1096,14 +1107,14 @@ def main():
                 json.dump({"line": racing.P.tolist(), "speed": racing.v.tolist()}, f)
         print(f"saved {len(gates)} gates" + (", racing line" if racing is not None else ""))
 
-        stats = {                                            # NEW
+        stats = {
             "gates": len(gates),
             "race_laps_s": race_lap_times,
             "recoveries": recoveries,
         }
         if mpc is not None and mpc.times:
             t = np.array(mpc.times) * 1000.0
-            stats["mpc_ms"] = f"{t.mean():.1f} / {t.max():.1f}"   # NEW
+            stats["mpc_ms"] = f"{t.mean():.1f} / {t.max():.1f}"
             print(f"MPC solve time: mean {t.mean():.1f} ms, max {t.max():.1f} ms over {len(t)} solves "
                   f"(loop period {1000 * LOOP_DT:.0f} ms)")
         client.enableApiControl(False)
@@ -1117,11 +1128,10 @@ def main():
         with open("trail.json", "w") as f:
             json.dump(trail, f)
         try:
-            plot_paths(gates, racing, trail, mpc, stats)     # CHANGED
+            plot_paths(gates, racing, trail, mpc, stats)
         except Exception as e:
             print(f"plot failed: {e}")
 
 
 if __name__ == "__main__":
     main()
- 
