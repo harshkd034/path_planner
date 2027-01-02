@@ -964,9 +964,9 @@ def main():
     last_print = 0.0
     trail = []
     race_lap_times = []
-    recovery_phase=None
-    recovery_xy=None
-    recovery_phase_t0=0.0
+    recover_phase=None
+    recover_xy=None
+    recover_phase_t0=0.0
 
     try:
         while state != "DONE":
