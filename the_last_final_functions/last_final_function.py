@@ -125,6 +125,9 @@ MPC_R_D = 10.0
 MPC_LATENCY = 0.32
 MPC_OFF_SPEED = 1.5
 
+BACKUP_DIST=2.0
+BACKUP_TIMEOUT=4.0
+
 
 def get_pose(client):
     state = client.getCarState()
@@ -961,6 +964,9 @@ def main():
     last_print = 0.0
     trail = []
     race_lap_times = []
+    recovery_phase=None
+    recovery_xy=None
+    recovery_phase_t0=0.0
 
     try:
         while state != "DONE":
@@ -1061,16 +1067,34 @@ def main():
                             print("Turn failed after too many legs, stopping.")
                             turn = None
                             state = "DONE"
+
+
                     else:
-                        target = mapping_target(client, pose, gates)
+                        target = mapping_target(client, pose, gates)   # always check first — cones may already be visible
                         if target is not None:
                             print("Track found again, resuming mapping.")
                             state, last_target, lost_since = "MAPPING", target, None
+                            recover_phase = None
                             ctrl.drive(pose, target, MAP_SPEED)
                         else:
-                            ctrl.drive(pose, sweep_target(pose, last_target, time.time() - recover_t0),
-                                       RECOVER_SPEED)
+                            if recover_phase is None:
+                                recover_phase = "BACKUP"
+                                recover_xy = (x, y)
+                                recover_phase_t0 = time.time()
 
+                            if recover_phase == "BACKUP":
+                                moved = math.hypot(x - recover_xy[0], y - recover_xy[1])
+                                elapsed = time.time() - recover_phase_t0
+                                if moved >= BACKUP_DIST or elapsed > BACKUP_TIMEOUT:
+                                    print("Backup finished, sweeping for the track.")
+                                    recover_phase = "SWEEP"
+                                else:
+                                    ctrl.reverse(0.0, speed)          # straight back, no steer
+                            else:                                      # SWEEP
+                                ctrl.drive(pose, sweep_target(pose, last_target, time.time() - recover_t0),
+                                        RECOVER_SPEED)
+
+                     
                 else:
                     racing.idx = None
                     idx, cte = racing.locate(x, y)
