@@ -52,6 +52,7 @@ MAX_STEER_SKEW = 0.85
 
 LABEL_X_MAX = 5.0
 LABEL_X_MIN = -1.5
+
 LABEL_MIN_Y = 0.4
 MATCH_DIST = 0.6
 
@@ -945,6 +946,19 @@ def summary_text(summary, width=46):
     return "\n".join(lines)
 
 
+#finding out what happens at the corner
+def plot_cone_map(cm, filename="cone_map.png"):
+    if not len(cm.label):
+        return
+    lab = np.array(cm.label)
+    fig, ax = plt.subplots(figsize=(10, 10))
+    for val, col, name in ((0, "tab:blue", "blue"), (1, "gold", "yellow"), (-1, "grey", "unlabelled")):
+        m = lab == val
+        ax.scatter(cm.xy[m, 0], cm.xy[m, 1], c=col, edgecolors="k", linewidths=0.4, s=30, label=name)
+    ax.set_aspect("equal"); ax.grid(alpha=0.3); ax.legend()
+    fig.savefig(filename, dpi=130, bbox_inches="tight")
+    plt.close(fig)
+
 def plot_paths(gates, racing, trail, mpc=None, stats=None):
     stats = {} if stats is None else stats
     stamp = time.strftime("%Y%m%d_%H%M%S")
@@ -1287,6 +1301,12 @@ def main():
                 print(f"mpc plot failed: {e}")
         with open("trail.json", "w") as f:
             json.dump(trail, f)
+
+        try:
+            plot_cone_map(cone_map)
+        except Exception as e:
+            print(f"cone map plot failed: {e}")
+        
         try:
             plot_paths(gates, racing, trail, mpc, stats)
         except Exception as e:
